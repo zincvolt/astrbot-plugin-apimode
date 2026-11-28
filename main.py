@@ -275,12 +275,20 @@ def set_provider_mode(mode: str) -> str:
     runner = cfg.setdefault("agent_runner", {})
     runner["runner_type"] = "local"
     model_cfg = runner.setdefault("config", {}).setdefault("model", {})
-    if mode == "third_party":
-        model_cfg["provider_id"] = "deepseek"
-        model_cfg["fallback_provider_ids"] = ["local-llama"]
-    else:
-        model_cfg["provider_id"] = "local-llama"
-        model_cfg["fallback_provider_ids"] = ["deepseek"]
+    main_id = "deepseek" if mode == "third_party" else "local-llama"
+    model_cfg["provider_id"] = main_id
+    # 兜底只能指向「本次切换后仍然启用」的 provider。两种模式互斥（对方的
+    # provider 刚被上面的循环 disable 掉），所以正常情况这里就是空列表。
+    # 以前写死 ["local-llama"] / ["deepseek"]，指向的都是已停用的 provider，
+    # 框架每次 LLM 请求都会刷两条 WARN：
+    #   Provider local-llama was not found ...
+    #   Fallback chat provider `local-llama` not found, skip.
+    enabled_ids = {p.get("id") for p in providers if p.get("enable")}
+    model_cfg["fallback_provider_ids"] = [
+        pid
+        for pid in ("local-llama", "deepseek")
+        if pid in enabled_ids and pid != main_id
+    ]
 
     CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     return (
